@@ -24,7 +24,7 @@ jobs:
           android {
             namespace 'dost.pet'
             compileSdk 34
-            defaultConfig { applicationId 'dost.pet'; minSdk 26; targetSdk 34; versionCode 4; versionName '4.0' }
+            defaultConfig { applicationId 'dost.pet'; minSdk 26; targetSdk 34; versionCode 6; versionName '6.0' }
           }
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
@@ -169,11 +169,30 @@ jobs:
                 }
                 return true;
               });
+              IntentFilter screens = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+              screens.addAction(Intent.ACTION_SCREEN_ON);
+              registerReceiver(screen, screens);
               web.loadUrl("https://app.local/pet.html");
               wm.addView(web, p);
               lastRemind = SystemClock.elapsedRealtime();
               h.post(tick);
               return START_NOT_STICKY;
+            }
+            final BroadcastReceiver screen = new BroadcastReceiver() {
+              @Override public void onReceive(Context c, Intent i) {
+                if (web == null) return;
+                h.removeCallbacks(tick); h.removeCallbacks(longPress); held = false;
+                if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) {
+                  if (tts != null) tts.stop();
+                  web.setVisibility(View.GONE); web.onPause();
+                } else {
+                  web.onResume(); web.setVisibility(View.VISIBLE); h.post(tick);
+                }
+              }
+            };
+            boolean lowBattery() {
+              BatteryManager bm = getSystemService(BatteryManager.class);
+              return !bm.isCharging() && bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) <= 20;
             }
             int floor() { return getResources().getDisplayMetrics().heightPixels - p.height - (int)(40 * getResources().getDisplayMetrics().density); }
             void act(String mode, int seconds) { steps = 0; drop = 0; busyUntil = SystemClock.elapsedRealtime() + seconds * 1000L; js("go('" + mode + "',0)"); }
@@ -233,7 +252,9 @@ jobs:
                     p.y = Math.max(0, (int)(fy + (ty - fy) * u - Math.sin(Math.PI * u) * arc));
                     wm.updateViewLayout(web, p);
                     if (step >= steps) { steps = 0; then.run(); }
-                  } else if (now > busyUntil && Math.random() < 0.015) roam();
+                  } else if (now > busyUntil && Math.random() < 0.015) {
+                    if (lowBattery()) act("sleep", 60); else roam();
+                  }
                   if (steps == 0 && sp.getBoolean("remind", true) && now - lastRemind > 30 * 60 * 1000L) {
                     lastRemind = now;
                     int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
@@ -247,7 +268,7 @@ jobs:
             @Override public void onDestroy() {
               h.removeCallbacksAndMessages(null);
               if (tts != null) { tts.shutdown(); tts = null; }
-              if (web != null) { wm.removeView(web); web.destroy(); web = null; }
+              if (web != null) { unregisterReceiver(screen); wm.removeView(web); web.destroy(); web = null; }
             }
           }
           EOF
