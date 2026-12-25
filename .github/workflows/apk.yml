@@ -1,0 +1,212 @@
+name: Build APK
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/apk.yml']
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Write app
+        run: |
+          mkdir -p app/src/main/java/dost/pet app/src/main/assets
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+            namespace 'dost.pet'
+            compileSdk 34
+            defaultConfig { applicationId 'dost.pet'; minSdk 26; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+            <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+            <application android:label="AnimeDost" android:theme="@android:style/Theme.DeviceDefault">
+              <activity android:name=".Main" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+              <service android:name=".Pet" android:foregroundServiceType="specialUse" android:exported="false">
+                <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="floating pet"/>
+              </service>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/dost/pet/Main.java <<'EOF'
+          package dost.pet;
+          import android.app.*;
+          import android.content.*;
+          import android.net.Uri;
+          import android.os.*;
+          import android.provider.Settings;
+          import android.widget.*;
+          import java.io.*;
+          public class Main extends Activity {
+            @Override protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              LinearLayout l = new LinearLayout(this);
+              l.setOrientation(LinearLayout.VERTICAL);
+              l.setPadding(48, 200, 48, 48);
+              button(l, "1. Screen permission do", () -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
+              button(l, "2. Model (.vrm) chuno", () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 1));
+              button(l, "3. Screen par bulao", () -> {
+                if (!Settings.canDrawOverlays(this)) { say("Pehle permission do"); return; }
+                if (!new File(getFilesDir(), "model.vrm").exists()) { say("Pehle model chuno"); return; }
+                stopService(new Intent(this, Pet.class));
+                startForegroundService(new Intent(this, Pet.class));
+              });
+              button(l, "Band karo", () -> stopService(new Intent(this, Pet.class)));
+              setContentView(l);
+              if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 2);
+            }
+            void button(LinearLayout l, String t, Runnable r) {
+              Button x = new Button(this); x.setText(t); x.setOnClickListener(v -> r.run()); l.addView(x);
+            }
+            void say(String t) { Toast.makeText(this, t, Toast.LENGTH_LONG).show(); }
+            @Override protected void onActivityResult(int q, int res, Intent d) {
+              if (q != 1 || res != RESULT_OK || d == null) return;
+              try (InputStream in = getContentResolver().openInputStream(d.getData());
+                   OutputStream out = new FileOutputStream(new File(getFilesDir(), "model.vrm"))) {
+                byte[] buf = new byte[65536]; int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                say("Model aa gaya");
+              } catch (Exception e) { say("Error: " + e.getMessage()); }
+            }
+          }
+          EOF
+          cat > app/src/main/java/dost/pet/Pet.java <<'EOF'
+          package dost.pet;
+          import android.app.*;
+          import android.content.*;
+          import android.graphics.*;
+          import android.os.*;
+          import android.view.*;
+          import android.webkit.*;
+          import java.io.*;
+          public class Pet extends Service {
+            WindowManager wm; WebView web; WindowManager.LayoutParams p;
+            final Handler h = new Handler(Looper.getMainLooper());
+            int target, dir; boolean held; long downAt; float sx, sy; int ox, oy;
+            @Override public IBinder onBind(Intent i) { return null; }
+            @Override public int onStartCommand(Intent i, int f, int id) {
+              if (i != null && "stop".equals(i.getAction())) { stopSelf(); return START_NOT_STICKY; }
+              if (web != null) return START_NOT_STICKY;
+              getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel("p", "AnimeDost", NotificationManager.IMPORTANCE_LOW));
+              PendingIntent stop = PendingIntent.getService(this, 0, new Intent(this, Pet.class).setAction("stop"), PendingIntent.FLAG_IMMUTABLE);
+              Notification n = new Notification.Builder(this, "p").setSmallIcon(android.R.drawable.star_on).setContentTitle("AnimeDost screen par hai").setContentText("Band karne ke liye tap karo").setContentIntent(stop).build();
+              if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+              else startForeground(1, n);
+              float d = getResources().getDisplayMetrics().density;
+              wm = getSystemService(WindowManager.class);
+              p = new WindowManager.LayoutParams((int)(130*d), (int)(230*d), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                  WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, PixelFormat.TRANSLUCENT);
+              p.gravity = Gravity.TOP | Gravity.LEFT;
+              p.x = 0; p.y = getResources().getDisplayMetrics().heightPixels / 2;
+              web = new WebView(this);
+              web.setBackgroundColor(Color.TRANSPARENT);
+              web.getSettings().setJavaScriptEnabled(true);
+              web.setWebViewClient(new WebViewClient() {
+                @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                  if (!"app.local".equals(r.getUrl().getHost())) return null;
+                  try {
+                    if (r.getUrl().getPath().equals("/model.vrm")) return new WebResourceResponse("application/octet-stream", null, new FileInputStream(new File(getFilesDir(), "model.vrm")));
+                    return new WebResourceResponse("text/html", "utf-8", getAssets().open("pet.html"));
+                  } catch (IOException e) { return null; }
+                }
+              });
+              web.setOnTouchListener((v, e) -> {
+                if (e.getAction() == MotionEvent.ACTION_DOWN) { held = true; downAt = e.getEventTime(); sx = e.getRawX(); sy = e.getRawY(); ox = p.x; oy = p.y; js("go('idle',0)"); }
+                else if (e.getAction() == MotionEvent.ACTION_MOVE) { p.x = ox + (int)(e.getRawX() - sx); p.y = oy + (int)(e.getRawY() - sy); wm.updateViewLayout(web, p); }
+                else { held = false; dir = 0; target = p.x; if (Math.hypot(e.getRawX() - sx, e.getRawY() - sy) < 20) js("tap()"); }
+                return true;
+              });
+              web.loadUrl("https://app.local/pet.html");
+              wm.addView(web, p);
+              h.post(walk);
+              return START_NOT_STICKY;
+            }
+            final Runnable walk = new Runnable() {
+              public void run() {
+                if (web == null) return;
+                if (!held) {
+                  int max = getResources().getDisplayMetrics().widthPixels - p.width;
+                  if (dir != 0) {
+                    p.x += dir * 3;
+                    if ((dir > 0 && p.x >= target) || (dir < 0 && p.x <= target)) { dir = 0; js("go('idle',0)"); }
+                    wm.updateViewLayout(web, p);
+                  } else if (Math.random() < 0.006 && max > 0) {
+                    target = (int)(Math.random() * max); dir = target > p.x ? 1 : -1; js("go('walk'," + dir + ")");
+                  }
+                }
+                h.postDelayed(this, 30);
+              }
+            };
+            void js(String s) { web.evaluateJavascript(s, null); }
+            @Override public void onDestroy() {
+              h.removeCallbacks(walk);
+              if (web != null) { wm.removeView(web); web.destroy(); web = null; }
+            }
+          }
+          EOF
+          cat > app/src/main/assets/pet.html <<'EOF'
+          <!DOCTYPE html>
+          <meta name="viewport" content="width=device-width,initial-scale=1">
+          <style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}canvas{width:100%;height:100%}#m{position:fixed;top:0;width:100%;text-align:center;font:12px sans-serif;color:#fff;text-shadow:0 0 4px #000}</style>
+          <div id="m">Aa rahi hoon...</div>
+          <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+          <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/GLTFLoader.js"></script>
+          <script src="https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@2.0.7/lib/three-vrm.js"></script>
+          <script>
+          const R=new THREE.WebGLRenderer({antialias:true,alpha:true});
+          R.setPixelRatio(Math.min(devicePixelRatio,2));R.outputEncoding=THREE.sRGBEncoding;document.body.appendChild(R.domElement);
+          R.setSize(innerWidth,innerHeight,false);
+          const S=new THREE.Scene(),C=new THREE.PerspectiveCamera(30,innerWidth/innerHeight,.1,100);
+          C.position.set(0,.9,3.8);C.lookAt(0,.85,0);
+          const sun=new THREE.DirectionalLight(0xffffff,1);sun.position.set(1,2,3);S.add(sun);
+          let vrm,mode='idle',face=0,until=0;
+          function go(x,f){mode=x;face=f;until=0}
+          function tap(){mode='wave';face=0;until=performance.now()+3000}
+          const L=new THREE.GLTFLoader();L.register(p=>new THREE_VRM.VRMLoaderPlugin(p));
+          L.load('model.vrm',g=>{vrm=g.userData.vrm;THREE_VRM.VRMUtils.rotateVRM0(vrm);S.add(vrm.scene);m.textContent=''},undefined,e=>m.textContent='Error: '+e.message);
+          const clock=new THREE.Clock();
+          function frame(now){
+            requestAnimationFrame(frame);
+            const dt=clock.getDelta(),t=now/1000,s=Math.sin(t*6);
+            if(vrm){
+              if(until&&now>until){mode='idle';until=0}
+              const old=vrm.meta.metaVersion==='0',k=old?-1:1,w=mode==='walk',v=mode==='wave';
+              const set=(n,x=0,y=0,z=0)=>{const b=vrm.humanoid.getNormalizedBoneNode(n);if(b)b.rotation.set(x*k,y,z*k)};
+              set('leftUpperArm',w?-s*.4:0,0,-1.25);set('rightUpperArm',w?s*.4:0,0,v?-.5:1.25);
+              set('rightLowerArm',0,0,v?-1.6-s*.4:0);
+              set('leftUpperLeg',w?s*.5:0);set('rightUpperLeg',w?-s*.5:0);
+              set('head',0,Math.sin(t*.6)*.15,v?.15:Math.sin(t*1.2)*.04);
+              vrm.scene.rotation.y=(old?Math.PI:0)+face*1.2;
+              vrm.expressionManager?.setValue('blink',t%4>3.85?1:0);
+              vrm.expressionManager?.setValue('happy',v?.8:0);
+              vrm.update(dt);
+            }
+            R.render(S,C);
+          }
+          requestAnimationFrame(frame);
+          </script>
+          EOF
+      - run: gradle :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AnimeDost-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
