@@ -24,7 +24,7 @@ jobs:
           android {
             namespace 'dost.pet'
             compileSdk 34
-            defaultConfig { applicationId 'dost.pet'; minSdk 26; targetSdk 34; versionCode 2; versionName '2.0' }
+            defaultConfig { applicationId 'dost.pet'; minSdk 26; targetSdk 34; versionCode 4; versionName '4.0' }
           }
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
@@ -113,7 +113,7 @@ jobs:
             SharedPreferences sp;
             final Handler h = new Handler(Looper.getMainLooper());
             final Random rnd = new Random();
-            int target, dir, fall, next; boolean held, longDone; long busyUntil, lastRemind; float sx, sy; int ox, oy;
+            int next, step, steps, drop; float fx, fy, tx, ty, arc; Runnable then; boolean held, longDone; long busyUntil, lastRemind; float sx, sy; int ox, oy;
             final String[][] FLIRT = {
               {"Hehe, mujhe hi dekh rahe the na? 😉", "हेहे, मुझे ही देख रहे थे ना?"},
               {"Tumhari smile bahut pyaari hai 💕", "तुम्हारी स्माइल बहुत प्यारी है"},
@@ -157,7 +157,7 @@ jobs:
               });
               web.setOnTouchListener((v, e) -> {
                 int a = e.getAction();
-                if (a == MotionEvent.ACTION_DOWN) { held = true; longDone = false; dir = 0; fall = 0; sx = e.getRawX(); sy = e.getRawY(); ox = p.x; oy = p.y; h.postDelayed(longPress, 700); }
+                if (a == MotionEvent.ACTION_DOWN) { held = true; longDone = false; steps = 0; drop = 0; sx = e.getRawX(); sy = e.getRawY(); ox = p.x; oy = p.y; h.postDelayed(longPress, 700); }
                 else if (a == MotionEvent.ACTION_MOVE) {
                   if (Math.hypot(e.getRawX() - sx, e.getRawY() - sy) < 20 || longDone) return true;
                   h.removeCallbacks(longPress);
@@ -165,7 +165,7 @@ jobs:
                 } else {
                   h.removeCallbacks(longPress); held = false;
                   if (!longDone && Math.hypot(e.getRawX() - sx, e.getRawY() - sy) < 20) { act("wave", 3); say(FLIRT[rnd.nextInt(FLIRT.length)]); }
-                  else if (!longDone) { if (p.y < floor()) fall = 1; else act("idle", 1); }
+                  else if (!longDone) { if (p.y < floor() - 10 && rnd.nextInt(3) == 0) slip(); else { act("sit", 15); say(new String[]{"Yahan baithoon? Theek hai 😊", "यहाँ बैठूँ? ठीक है"}); } }
                 }
                 return true;
               });
@@ -176,7 +176,7 @@ jobs:
               return START_NOT_STICKY;
             }
             int floor() { return getResources().getDisplayMetrics().heightPixels - p.height - (int)(40 * getResources().getDisplayMetrics().density); }
-            void act(String mode, int seconds) { dir = 0; busyUntil = SystemClock.elapsedRealtime() + seconds * 1000L; js("go('" + mode + "',0)"); }
+            void act(String mode, int seconds) { steps = 0; drop = 0; busyUntil = SystemClock.elapsedRealtime() + seconds * 1000L; js("go('" + mode + "',0)"); }
             void say(String[] line) {
               js("say(" + JSONObject.quote(line[0]) + ")");
               if (sp.getBoolean("voice", true) && tts != null) tts.speak(line[1], TextToSpeech.QUEUE_FLUSH, null, "a");
@@ -186,30 +186,55 @@ jobs:
               String[] moves = {"sit", "dance", "stretch", "sleep"};
               act(moves[next++ % moves.length], 8);
             };
+              void move(String mode, int x, int y, int speed, int height, Runnable done) {
+              int w = getResources().getDisplayMetrics().widthPixels - p.width;
+              fx = p.x; fy = p.y; tx = Math.max(0, Math.min(w, x)); ty = Math.max(0, Math.min(floor(), y));
+              arc = height; then = done; step = 0;
+              steps = Math.max(12, (int)(Math.hypot(tx - fx, ty - fy) / speed));
+              js("go('" + mode + "'," + (tx > fx ? 1 : -1) + ")");
+            }
+            void slip() { steps = 0; drop = 1; js("go('held',0)"); }
+            void roam() {
+              int W = getResources().getDisplayMetrics().widthPixels, H = floor(), max = Math.max(1, W - p.width);
+              int x = rnd.nextInt(max), y = rnd.nextInt(Math.max(1, H));
+              int r = rnd.nextInt(10);
+              boolean air = p.y < H - 10;
+              if (air && rnd.nextInt(3) == 0) { slip(); return; }
+              if (r == 0) move("fly", x, y, 5, 0, () -> act("idle", 2));
+              else if (r == 1) move("jump", x, y, 9, p.height / 2, () -> act("sit", 6));
+              else if (r == 2) {
+                int col = rnd.nextInt(4), row = 1 + rnd.nextInt(4);
+                int ix = W * (2 * col + 1) / 8 - p.width / 2, iy = H * row / 5 - p.height / 2;
+                move("fly", ix, iy, 6, 0, () -> { act("sit", 15); say(new String[]{"Yahan se sab dikhta hai 😌", "यहाँ से सब दिखता है"}); });
+              }
+              else if (air) move("jump", x, H, 10, p.height / 3, () -> act("idle", 2));
+              else if (r == 3) {
+                int edge = rnd.nextBoolean() ? 0 : max;
+                move("walk", edge, H, 4, 0, () -> move("climb", edge, rnd.nextInt(Math.max(1, H / 2)), 3, 0, () -> act("sit", 6)));
+              }
+              else if (r < 6) move("walk", x, H, 3, 0, () -> act("idle", 2));
+              else if (r == 6) act("dance", 6);
+              else if (r == 7) act("stretch", 4);
+              else if (r == 8) act("sleep", 15);
+              else { act("wave", 3); say(FLIRT[rnd.nextInt(FLIRT.length)]); }
+            }
             final Runnable tick = new Runnable() {
               public void run() {
                 if (web == null) return;
                 long now = SystemClock.elapsedRealtime();
                 if (!held) {
-                  int max = getResources().getDisplayMetrics().widthPixels - p.width;
-                  if (fall > 0) {
-                    p.y = Math.min(floor(), p.y + fall); fall += 3;
-                    if (p.y >= floor()) { fall = 0; act("sit", 3); say(new String[]{"Aah! Pakad toh lete 😣", "आह! पकड़ तो लेते"}); }
+                  if (drop > 0) {
+                    p.y = Math.min(floor(), p.y + drop); drop += 3;
                     wm.updateViewLayout(web, p);
-                  } else if (dir != 0) {
-                    p.x += dir * 3;
-                    if ((dir > 0 && p.x >= target) || (dir < 0 && p.x <= target)) act("idle", 2);
+                    if (p.y >= floor()) { act("sit", 3); say(new String[]{"Aah! Gir gayi, uthao na 🥺", "आह! गिर गई, उठाओ ना"}); }
+                  } else if (steps > 0) {
+                    float u = (float) ++step / steps;
+                    p.x = (int)(fx + (tx - fx) * u);
+                    p.y = Math.max(0, (int)(fy + (ty - fy) * u - Math.sin(Math.PI * u) * arc));
                     wm.updateViewLayout(web, p);
-                  } else if (now > busyUntil && Math.random() < 0.008) {
-                    int r = rnd.nextInt(10);
-                    if (r < 5 && max > 0) { target = rnd.nextInt(max); dir = target > p.x ? 1 : -1; js("go('walk'," + dir + ")"); }
-                    else if (r == 5) act("sit", 10);
-                    else if (r == 6) act("dance", 6);
-                    else if (r == 7) act("stretch", 4);
-                    else if (r == 8) act("sleep", 15);
-                    else { act("wave", 3); say(FLIRT[rnd.nextInt(FLIRT.length)]); }
-                  }
-                  if (sp.getBoolean("remind", true) && now - lastRemind > 30 * 60 * 1000L) {
+                    if (step >= steps) { steps = 0; then.run(); }
+                  } else if (now > busyUntil && Math.random() < 0.015) roam();
+                  if (steps == 0 && sp.getBoolean("remind", true) && now - lastRemind > 30 * 60 * 1000L) {
                     lastRemind = now;
                     int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
                     act("wave", 4); say(hour >= 23 || hour < 5 ? NIGHT : CARE[rnd.nextInt(CARE.length)]);
@@ -218,7 +243,7 @@ jobs:
                 h.postDelayed(this, 30);
               }
             };
-            void js(String s) { if (web != null) web.evaluateJavascript(s, null); }
+          void js(String s) { if (web != null) web.evaluateJavascript(s, null); }
             @Override public void onDestroy() {
               h.removeCallbacksAndMessages(null);
               if (tts != null) { tts.shutdown(); tts = null; }
@@ -268,6 +293,9 @@ jobs:
               if(mode==='dance'){P.leftUpperArm=[0,0,-.3+s*.6];P.rightUpperArm=[0,0,.3+s*.6];P.head=[0,0,-s*.2];P.chest=[0,0,s*.12];
                 P.leftLowerLeg=[Math.max(0,s)*.8,0,0];P.rightLowerLeg=[Math.max(0,-s)*.8,0,0];ty=Math.abs(s)*.05}
               if(mode==='stretch'){P.leftUpperArm=[0,0,1.25];P.rightUpperArm=[0,0,-1.25];P.head=[-.2,0,0];P.chest=[-.12,0,0]}
+              if(mode==='fly'){tyaw=face*.8;ty=Math.sin(t*3)*.05;P.leftUpperArm=[0,0,-.3+s*.15];P.rightUpperArm=[0,0,.3-s*.15];P.leftUpperLeg=[.25,0,0];P.leftLowerLeg=[.7,0,0];P.rightLowerLeg=[.3,0,0]}
+              if(mode==='jump'){tyaw=face*.6;P.leftUpperArm=[0,0,.6];P.rightUpperArm=[0,0,-.6];P.leftUpperLeg=P.rightUpperLeg=[-.6,0,0];P.leftLowerLeg=P.rightLowerLeg=[1.2,0,0]}
+              if(mode==='climb'){tyaw=Math.PI+face*.3;P.leftUpperArm=[0,0,.9+s*.4];P.rightUpperArm=[0,0,-.9+s*.4];P.leftUpperLeg=[-Math.max(0,s),0,0];P.rightUpperLeg=[-Math.max(0,-s),0,0];P.leftLowerLeg=[Math.max(0,s)*1.3,0,0];P.rightLowerLeg=[Math.max(0,-s)*1.3,0,0]}
               if(mode==='held'){P.leftUpperArm=[0,0,-.4];P.rightUpperArm=[0,0,.4];P.leftLowerLeg=[.5+s*.3,0,0];P.rightLowerLeg=[.5-s*.3,0,0]}
               for(const n in P){const bone=vrm.humanoid.getNormalizedBoneNode(n);if(!bone)continue;
                 const q=now_[n]||(now_[n]=[...P[n]]);P[n].forEach((v,i)=>q[i]+=(v-q[i])*a);
