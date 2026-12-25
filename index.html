@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AnimeDost</title>
+<style>
+body{margin:0;overflow:hidden;background:linear-gradient(#1d2b63,#7a78b8 65%,#f4a3b5);font-family:sans-serif;touch-action:none}
+canvas{display:block}
+#say{position:fixed;top:16px;left:50%;transform:translateX(-50%);width:max-content;max-width:85vw;background:#fff;color:#3b2d5c;border-radius:20px;padding:10px 16px;font-weight:bold;text-align:center}
+nav{position:fixed;bottom:28px;width:100%;display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+button,label{font-size:15px;border:0;border-radius:20px;padding:11px 14px;background:#fff;color:#3b2d5c}
+small{position:fixed;bottom:6px;width:100%;text-align:center;color:#fff}
+</style>
+</head>
+<body>
+<div id="say" aria-live="polite">Apni .vrm file chuno 🌸</div>
+<nav><button data-m="wave">Hi bolo</button><button data-m="walk">Chalo</button><button data-m="nod">Sir hilao</button><button data-m="dance">Naacho</button><label>Model chuno<input id="pick" type="file" accept=".vrm" hidden></label></nav>
+<small id="credit"></small>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@2.0.7/lib/three-vrm.js"></script>
+<script>
+const R=new THREE.WebGLRenderer({antialias:true,alpha:true});
+R.setPixelRatio(Math.min(devicePixelRatio,2));R.outputEncoding=THREE.sRGBEncoding;document.body.prepend(R.domElement);
+const S=new THREE.Scene(),C=new THREE.PerspectiveCamera(30,1,.1,100);
+function size(){R.setSize(innerWidth,innerHeight);C.aspect=innerWidth/innerHeight;C.position.set(0,.95,Math.max(3.8,2/C.aspect));C.lookAt(0,.85,0);C.updateProjectionMatrix()}
+addEventListener('resize',size);size();
+const sun=new THREE.DirectionalLight(0xffffff,1);sun.position.set(1,2,3);S.add(sun);
+window.createImageBitmap=undefined;
+let vrm,mode='idle',until=0,ry=0,px=null,moved=0;
+function load(buf){
+  say.textContent='Aa rahi hoon...';
+  const L=new THREE.GLTFLoader();L.register(p=>new THREE_VRM.VRMLoaderPlugin(p));
+  L.parse(buf,'',g=>{
+    if(!g.userData.vrm){say.textContent='Yeh VRM file nahi hai';return}
+    if(vrm){S.remove(vrm.scene);THREE_VRM.VRMUtils.deepDispose(vrm.scene)}
+    vrm=g.userData.vrm;THREE_VRM.VRMUtils.rotateVRM0(vrm);S.add(vrm.scene);
+    const m=vrm.meta;
+    credit.textContent='Model: '+(m.title||m.name||'')+' | '+(m.author||(m.authors||[]).join(', '));
+    say.textContent='Namaste! 🌸';
+  },e=>say.textContent='Error: '+((e&&e.message)||e));
+}
+const db=new Promise((ok,no)=>{const q=indexedDB.open('dost',1);q.onupgradeneeded=()=>q.result.createObjectStore('f');q.onsuccess=()=>ok(q.result);q.onerror=no});
+db.then(d=>{const q=d.transaction('f').objectStore('f').get('m');q.onsuccess=()=>q.result&&load(q.result)}).catch(()=>{});
+pick.onchange=async()=>{const f=pick.files[0];if(!f)return;const b=await f.arrayBuffer();load(b);
+  try{(await db).transaction('f','readwrite').objectStore('f').put(b,'m')}catch(e){}};
+const act=m=>{mode=m;until=performance.now()+4000};
+document.querySelectorAll('button').forEach(b=>b.onclick=()=>act(b.dataset.m));
+const cv=R.domElement;
+cv.onpointerdown=e=>{px=e.clientX;moved=0;cv.setPointerCapture(e.pointerId)};
+cv.onpointermove=e=>{if(px===null)return;ry+=(e.clientX-px)*.012;moved+=Math.abs(e.clientX-px);px=e.clientX};
+cv.onpointerup=()=>{if(moved<6&&vrm){say.textContent='Hehe! 💕';act('wave')}px=null};
+cv.onpointercancel=()=>px=null;
+const clock=new THREE.Clock();
+function frame(now){
+  requestAnimationFrame(frame);
+  const dt=clock.getDelta(),t=now/1000,s=Math.sin(t*6);
+  if(vrm){
+    if(now>until)mode='idle';
+    const old=vrm.meta.metaVersion==='0',k=old?-1:1;
+    const set=(n,x=0,y=0,z=0)=>{const b=vrm.humanoid.getNormalizedBoneNode(n);if(b)b.rotation.set(x*k,y,z*k)};
+    let la=-1.25,ra=1.25,lx=0,rx=0,le=0,hx=0,hz=Math.sin(t*1.2)*.04,sway=0,bob=0,re=0;
+    if(mode==='wave'){ra=-.5;re=-1.6-s*.4;hz=.15}
+    if(mode==='walk'){lx=s*.5;rx=-s*.5;bob=Math.abs(s)*.025}
+    if(mode==='nod')hx=Math.sin(t*7)*.22;
+    if(mode==='dance'){la=-.5+s*.5;ra=.5+s*.5;sway=s*.08;hz=-s*.15;bob=Math.abs(s)*.04}
+    set('leftUpperArm',mode==='walk'?-lx:0,0,la);set('rightUpperArm',mode==='walk'?-rx:0,0,ra);
+    set('leftLowerArm',0,0,le);set('rightLowerArm',0,0,re);
+    set('leftUpperLeg',lx);set('rightUpperLeg',rx);
+    set('head',hx,Math.sin(t*.6)*.15,hz);
+    set('chest',Math.sin(t*2)*.02,0,sway);
+    vrm.scene.position.y=bob;
+    vrm.scene.rotation.y=(old?Math.PI:0)+ry;
+    vrm.expressionManager?.setValue('blink',t%4>3.85?1:0);
+    vrm.expressionManager?.setValue('happy',mode==='wave'||mode==='dance'?.8:0);
+    vrm.update(dt);
+  }
+  R.render(S,C);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
